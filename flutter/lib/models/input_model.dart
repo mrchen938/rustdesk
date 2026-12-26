@@ -1628,8 +1628,43 @@ class InputModel {
         final canvasPosition = _pointerPositionForRemoteCanvas(e);
         handleMouse(_getMouseEvent(e, _kMouseEventMove), canvasPosition,
             edgeScroll: useEdgeScroll);
+      } else {
+        _syncRelativeMouseButtonsOnMove(e);
       }
     }
+  }
+
+  static const List<int> _kSupportedMouseButtons = [
+    kPrimaryMouseButton,
+    kSecondaryMouseButton,
+    kMiddleMouseButton,
+    kBackMouseButton,
+    kForwardMouseButton,
+  ];
+
+  void _sendRelativeMouseButtonsForMask(String eventType, int buttonMask) {
+    if (buttonMask == 0) return;
+    for (final button in _kSupportedMouseButtons) {
+      if ((buttonMask & button) != 0) {
+        _relativeMouse.sendRelativeMouseButton({
+          'type': eventType,
+          'buttons': button,
+        });
+      }
+    }
+  }
+
+  void _syncRelativeMouseButtonsOnMove(PointerEvent e) {
+    if (e.buttons == _lastButtons) return;
+    final pressed = e.buttons & ~_lastButtons;
+    final released = _lastButtons & ~e.buttons;
+    _lastButtons = e.buttons;
+    if (isDesktop && released != 0) {
+      // A relative up can finish a press sent before the mode switch.
+      _pressedMouseButtons &= ~released;
+    }
+    _sendRelativeMouseButtonsForMask(_kMouseEventDown, pressed);
+    _sendRelativeMouseButtonsForMask(_kMouseEventUp, released);
   }
 
   void onPointerPanZoomStart(PointerPanZoomStartEvent e) {
@@ -1864,8 +1899,10 @@ class InputModel {
       // In relative mouse mode, send button events without position.
       // Use _relativeMouse.enabled.value consistently with the guard above.
       if (_relativeMouse.enabled.value) {
-        _relativeMouse
-            .sendRelativeMouseButton(_getMouseEvent(e, _kMouseEventDown));
+        final pressed = e.buttons & ~_lastButtons;
+        final buttonsToSend = pressed != 0 ? pressed : e.buttons;
+        _lastButtons |= e.buttons;
+        _sendRelativeMouseButtonsForMask(_kMouseEventDown, buttonsToSend);
       } else {
         final canvasPosition = _pointerPositionForRemoteCanvas(e);
         handleMouse(_getMouseEvent(e, _kMouseEventDown), canvasPosition);
@@ -1887,8 +1924,19 @@ class InputModel {
       // In relative mouse mode, send button events without position.
       // Use _relativeMouse.enabled.value consistently with the guard above.
       if (_relativeMouse.enabled.value) {
-        _relativeMouse
-            .sendRelativeMouseButton(_getMouseEvent(e, _kMouseEventUp));
+        final hasStaleButtonsOnMouseUp = e.buttons == _lastButtons;
+        int released = hasStaleButtonsOnMouseUp
+            ? _lastButtons
+            : (_lastButtons & ~e.buttons);
+        if (released == 0 && e.buttons != 0) {
+          released = e.buttons;
+        }
+        _lastButtons = hasStaleButtonsOnMouseUp ? 0 : e.buttons;
+        if (isDesktop && released != 0) {
+          // A relative up can finish a press sent before the mode switch.
+          _pressedMouseButtons &= ~released;
+        }
+        _sendRelativeMouseButtonsForMask(_kMouseEventUp, released);
       } else {
         final canvasPosition = _pointerPositionForRemoteCanvas(e);
         handleMouse(_getMouseEvent(e, _kMouseEventUp), canvasPosition);
@@ -1916,6 +1964,8 @@ class InputModel {
         final canvasPosition = _pointerPositionForRemoteCanvas(e);
         handleMouse(_getMouseEvent(e, _kMouseEventMove), canvasPosition,
             edgeScroll: useEdgeScroll);
+      } else {
+        _syncRelativeMouseButtonsOnMove(e);
       }
     }
   }
